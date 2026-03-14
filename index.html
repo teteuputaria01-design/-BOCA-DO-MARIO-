@@ -1,0 +1,344 @@
+<!DOCTYPE html>
+<html lang="pt">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>🍆 BOCA MARIO 🍆</title>
+    <style>
+        body {
+            margin: 0;
+            padding: 0;
+            background: #000;
+            font-family: Arial, sans-serif;
+            touch-action: none;
+            overflow: hidden;
+        }
+        canvas {
+            display: block;
+            margin: 0 auto;
+            max-width: 100%;
+            max-height: 100vh;
+        }
+        #startScreen {
+            position: absolute;
+            top: 0; left: 0; width: 100%; height: 100%;
+            background: rgba(0,0,0,0.85);
+            color: #ff0;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            font-size: 28px;
+            text-align: center;
+            z-index: 10;
+        }
+        #gameOverScreen {
+            position: absolute;
+            top: 0; left: 0; width: 100%; height: 100%;
+            background: rgba(0,0,0,0.9);
+            color: #f00;
+            display: none;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            font-size: 32px;
+            text-align: center;
+            z-index: 20;
+        }
+        button {
+            margin-top: 20px;
+            padding: 15px 30px;
+            font-size: 24px;
+            background: #ff0;
+            color: #000;
+            border: none;
+            border-radius: 10px;
+            cursor: pointer;
+        }
+    </style>
+</head>
+<body>
+    <canvas id="game" width="400" height="600"></canvas>
+
+    <div id="startScreen">
+        <h1 style="color:#ff0; margin:0; font-size:42px;">🍆 BOCA MARIO 🍆</h1>
+        <p style="margin:10px; color:#fff;">Use as setas ← →<br>ou toque nas laterais da tela</p>
+        <p style="color:#0f0; font-size:22px;">Pegue as "frutas" na boca do cara!</p>
+        <button onclick="startGame()">COMEÇAR A CHUPAR</button>
+    </div>
+
+    <div id="gameOverScreen">
+        <h1>GAME OVER!</h1>
+        <p id="finalScore" style="color:#ff0; font-size:28px;"></p>
+        <button onclick="restartGame()">TENTAR DE NOVO</button>
+    </div>
+
+    <script>
+        const canvas = document.getElementById('game');
+        const ctx = canvas.getContext('2d');
+        const W = 400, H = 600;
+
+        let playerImg = new Image();
+        let fruitImg = new Image();
+        playerImg.src = 'https://i.postimg.cc/NFgv7PLh/20260306-095103.jpg';
+        fruitImg.src = 'https://i.postimg.cc/50sfxszj/images-(3).jpg';
+
+        let player = { x: 150, y: 460, w: 110, h: 130, speed: 8 };
+        let fruits = [];
+        let particles = []; // explosão de gozo ao pegar
+        let score = 0;
+        let misses = 0;
+        let maxMisses = 5;
+        let gameRunning = false;
+        let keys = {};
+        let lastSpawn = 0;
+        let spawnRate = 800; // ms
+
+        // Controles mobile
+        let touchLeft = false, touchRight = false;
+
+        function resize() {
+            const ratio = Math.min(window.innerWidth / W, window.innerHeight / H);
+            canvas.style.width = (W * ratio) + 'px';
+            canvas.style.height = (H * ratio) + 'px';
+        }
+        window.addEventListener('resize', resize);
+        resize();
+
+        function spawnFruit() {
+            const size = 55 + Math.random() * 25;
+            fruits.push({
+                x: 30 + Math.random() * (W - 90),
+                y: -60,
+                w: size,
+                h: size * 1.8, // alongado como a foto
+                speed: 4 + Math.random() * 3 + score/50
+            });
+        }
+
+        function createParticle(x, y) {
+            for (let i = 0; i < 18; i++) {
+                particles.push({
+                    x: x,
+                    y: y,
+                    vx: -3 + Math.random() * 6,
+                    vy: -3 + Math.random() * 6,
+                    life: 25 + Math.random() * 15,
+                    color: `hsl(${Math.random()*30 + 10}, 100%, 70%)`
+                });
+            }
+        }
+
+        function drawBackground() {
+            // céu
+            const grad = ctx.createLinearGradient(0, 0, 0, H);
+            grad.addColorStop(0, '#87CEEB');
+            grad.addColorStop(1, '#E0F7FA');
+            ctx.fillStyle = grad;
+            ctx.fillRect(0, 0, W, H);
+
+            // chão
+            ctx.fillStyle = '#228B22';
+            ctx.fillRect(0, 520, W, H - 520);
+
+            // texto engraçado fixo
+            ctx.fillStyle = '#fff';
+            ctx.font = 'bold 18px Arial';
+            ctx.textAlign = 'center';
+            ctx.fillText('🍆 BOCA MARIO 🍆', W/2, 35);
+        }
+
+        function update() {
+            if (!gameRunning) return;
+
+            // movimento jogador
+            if ((keys['ArrowLeft'] || keys['a'] || keys['A'] || touchLeft) && player.x > 10) {
+                player.x -= player.speed;
+            }
+            if ((keys['ArrowRight'] || keys['d'] || keys['D'] || touchRight) && player.x < W - player.w - 10) {
+                player.x += player.speed;
+            }
+
+            // spawn frutas
+            if (Date.now() - lastSpawn > spawnRate) {
+                spawnFruit();
+                lastSpawn = Date.now();
+                if (spawnRate > 400) spawnRate -= 8;
+            }
+
+            // atualizar frutas
+            for (let i = fruits.length - 1; i >= 0; i--) {
+                const f = fruits[i];
+                f.y += f.speed;
+
+                // colisão boca (parte de baixo da cabeça)
+                const mouthY = player.y + 75;
+                const mouthW = player.w * 0.65;
+                const mouthX = player.x + (player.w - mouthW)/2;
+
+                if (f.y + f.h > mouthY && f.y < mouthY + 40 &&
+                    f.x + f.w/2 > mouthX && f.x + f.w/2 < mouthX + mouthW) {
+                    
+                    score++;
+                    createParticle(f.x + f.w/2, f.y + f.h/2);
+                    fruits.splice(i, 1);
+                    
+                    // aumenta velocidade às vezes
+                    if (score % 8 === 0) {
+                        player.speed = Math.min(12, player.speed + 0.3);
+                    }
+                    continue;
+                }
+
+                // saiu da tela = miss
+                if (f.y > H + 50) {
+                    fruits.splice(i, 1);
+                    misses++;
+                    if (misses >= maxMisses) {
+                        endGame();
+                    }
+                }
+            }
+
+            // partículas
+            for (let i = particles.length - 1; i >= 0; i--) {
+                const p = particles[i];
+                p.x += p.vx;
+                p.y += p.vy;
+                p.vy += 0.3;
+                p.life--;
+                if (p.life <= 0) particles.splice(i, 1);
+            }
+        }
+
+        function draw() {
+            ctx.clearRect(0, 0, W, H);
+            drawBackground();
+
+            // desenha jogador (cara)
+            if (playerImg.complete) {
+                ctx.drawImage(playerImg, player.x, player.y, player.w, player.h);
+            } else {
+                // fallback engraçado
+                ctx.fillStyle = '#ff0';
+                ctx.fillRect(player.x + 20, player.y + 30, player.w - 40, player.h - 60);
+                ctx.fillStyle = '#f00';
+                ctx.fillRect(player.x + 35, player.y + 80, player.w - 70, 25); // boca aberta
+            }
+
+            // desenha frutas (piças)
+            for (let f of fruits) {
+                if (fruitImg.complete) {
+                    ctx.save();
+                    ctx.translate(f.x + f.w/2, f.y + f.h/2);
+                    ctx.rotate(Math.sin(Date.now()/200 + f.x) * 0.2); // balança engraçado
+                    ctx.drawImage(fruitImg, -f.w/2, -f.h/2, f.w, f.h);
+                    ctx.restore();
+                } else {
+                    ctx.fillStyle = '#8B4513';
+                    ctx.fillRect(f.x, f.y, f.w, f.h);
+                }
+            }
+
+            // partículas
+            for (let p of particles) {
+                ctx.globalAlpha = p.life / 30;
+                ctx.fillStyle = p.color;
+                ctx.fillRect(p.x, p.y, 8, 8);
+            }
+            ctx.globalAlpha = 1;
+
+            // HUD
+            ctx.fillStyle = '#fff';
+            ctx.font = 'bold 28px Arial';
+            ctx.textAlign = 'left';
+            ctx.fillText('🍆 ' + score, 15, 70);
+
+            ctx.fillStyle = '#f00';
+            ctx.font = 'bold 22px Arial';
+            ctx.fillText('❌ ' + misses + '/' + maxMisses, 15, 105);
+
+            // instrução boca
+            ctx.fillStyle = 'rgba(255,255,255,0.6)';
+            ctx.font = '18px Arial';
+            ctx.fillText('👄 PEGA NA BOCA!', player.x + 8, player.y - 12);
+        }
+
+        function gameLoop() {
+            update();
+            draw();
+            requestAnimationFrame(gameLoop);
+        }
+
+        function startGame() {
+            document.getElementById('startScreen').style.display = 'none';
+            gameRunning = true;
+            score = 0;
+            misses = 0;
+            fruits = [];
+            particles = [];
+            player.x = 150;
+            player.speed = 8;
+            spawnRate = 800;
+            lastSpawn = Date.now();
+            spawnFruit(); // primeira já
+        }
+
+        function endGame() {
+            gameRunning = false;
+            const go = document.getElementById('gameOverScreen');
+            go.style.display = 'flex';
+            document.getElementById('finalScore').innerHTML = `Você engoliu <span style="color:#ff0">${score}</span> piças!<br>Tente mais uma vez, boca safada!`;
+        }
+
+        function restartGame() {
+            document.getElementById('gameOverScreen').style.display = 'none';
+            startGame();
+        }
+
+        // CONTROLES
+        window.addEventListener('keydown', e => {
+            keys[e.key] = true;
+            if ((e.key === ' ' || e.key === 'Enter') && !gameRunning) {
+                if (document.getElementById('gameOverScreen').style.display !== 'flex') startGame();
+            }
+        });
+        window.addEventListener('keyup', e => keys[e.key] = false);
+
+        // TOUCH para celular (SPK Editor)
+        canvas.addEventListener('touchstart', e => {
+            e.preventDefault();
+            const touchX = e.touches[0].clientX - canvas.getBoundingClientRect().left;
+            if (touchX < W/2) touchLeft = true;
+            else touchRight = true;
+        });
+        canvas.addEventListener('touchend', e => {
+            e.preventDefault();
+            touchLeft = false;
+            touchRight = false;
+        });
+        canvas.addEventListener('touchmove', e => {
+            e.preventDefault();
+            const touchX = e.touches[0].clientX - canvas.getBoundingClientRect().left;
+            touchLeft = touchX < W/2;
+            touchRight = touchX >= W/2;
+        });
+
+        // imagens carregadas
+        let loaded = 0;
+        function checkLoaded() {
+            loaded++;
+            if (loaded === 2) {
+                gameLoop();
+            }
+        }
+        playerImg.onload = checkLoaded;
+        fruitImg.onload = checkLoaded;
+
+        // fallback se demorar
+        setTimeout(() => {
+            if (loaded < 2) gameLoop();
+        }, 1500);
+    </script>
+</body>
+</html>
